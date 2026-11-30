@@ -54,7 +54,9 @@
    pixel spans several native cells), precomputes sampling weights once, then for every step
    samples, encodes and writes PNGs in a thread pool. Tile availability is fixed by the first step
    (land masks are static). The same step is sampled on the series lattice into a memory-mapped
-   `.npy` in the state dir.
+   `.npy` in the state dir. Wave grids are first carried over their land masks towards the coast
+   (`coast.py`, decision 0013); tiles keep those values only where NorKyst's 800 m coastline says
+   sea, series keep them with their fill distance.
 4. Staging directories are promoted with an atomic rename; `run.json` marks a complete run.
 5. If the set of newest runs (or a source's health) changed, the merged series is built (in
    staging, then promoted), then `manifest.json` is written atomically (temp file + fsync +

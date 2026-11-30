@@ -29,7 +29,7 @@ Validate with `uv run --project pipeline weather-layers validate`.
 
 | field | meaning |
 |---|---|
-| `schema_version` | semver, currently `1.0.0` |
+| `schema_version` | semver, currently `1.1.0` (1.1: nearshore fill-distance series variables) |
 | `generated_at` | when this manifest was written (UTC) |
 | `area` | `{name, bounds:[w,s,e,n], polygon?}` of the pipeline run; with a polygon, data outside it is no-data |
 | `tile` | `{size: 256, buffer: 1, format: "png", encoding: "rgb8-linear", nodata: 255, scheme: "xyz", time_format}` |
@@ -135,6 +135,15 @@ period 0.05 s, current 0.02 kn, direction 0.71°, temperature 0.075 °C.
 - Values: same encodings as the tile channels. Cell values are bilinear at the cell centre; for
   ocean variables the coastline rule is relaxed (any of the 2×2 surrounding native cells with data
   counts), so a coastal cell borrows the adjacent sea value up to about one native cell inland.
+- **Nearshore fill** (decision 0013): wave and swell values are carried over the wave models' land
+  masks up to `WEATHER_LAYERS_COAST_FILL_KM` (default 5 km) from the nearest modelled sea cell.
+  Series-only variables `wave_fill_distance` and `swell_fill_distance` (product `waves`/`swell`,
+  unit km, scale 0.1, 255 = no data) give that distance per cell and time: 0 = modelled, > 0 =
+  the value was taken from the model's nearest sea. Clients should mark such values (the
+  reference UI shows "≈" from 0.3 km). Series are not clipped to the coastline, so a cell on land
+  near the sea has the nearest sea value; tiles carry filled values only where NorKyst's 800 m
+  coastline (dilated by one cell) says sea, and the client cuts ocean layers at the basemap's
+  coastline (`clipToSea`).
 
 ## Versioning rules
 

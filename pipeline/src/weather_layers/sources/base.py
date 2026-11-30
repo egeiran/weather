@@ -77,6 +77,15 @@ class Source:
     def fetch(self, http: HttpClient, run: Run, area: BBox) -> Subset:
         raise NotImplementedError
 
+    # Wave sources whose values are carried to the coastline (decision 0013).
+    coast_fill: bool = False
+
+    def build_options(self) -> dict:
+        """Options that change the built output; a run built with other options is rebuilt."""
+        from .. import coast
+
+        return coast.options() if self.coast_fill else {}
+
     def describe(self) -> dict:
         return {
             "label": self.label,

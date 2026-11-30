@@ -49,6 +49,8 @@ async function measure(browser, name, query) {
   const b1 = bytes;
   const r1 = requests;
   await page.mouse.click(720, 420);
+  // A map click places the pin; its bubble opens the point panel.
+  await page.locator('.wl-pin-value').click({ timeout: 15000 });
   await page.waitForSelector('.wl-point .wl-values, .wl-point .wl-muted', { timeout: 15000 });
   await page.waitForTimeout(500);
   const click = { bytes: bytes - b1, requests: requests - r1, series: seriesRequests.length - c0 };

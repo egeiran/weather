@@ -27,6 +27,12 @@ class Product:
     outputs: Callable[[Fields], tuple[np.ndarray, np.ndarray, np.ndarray]]
     # True for ocean products: series sampling may borrow the nearest sea cell at the coast.
     ocean: bool = False
+    # Extra point-series variables (not in tiles), e.g. the nearshore fill distance.
+    series_extra: tuple[enc.ChannelSpec, ...] = ()
+
+    @property
+    def series_channels(self) -> tuple[enc.ChannelSpec, ...]:
+        return (*self.channels, *self.series_extra)
 
 
 def _wind_inputs(f: Fields) -> Fields:
@@ -69,6 +75,15 @@ def _named(spec: enc.ChannelSpec, name: str, description: str) -> enc.ChannelSpe
     return enc.ChannelSpec(name, spec.unit, spec.scale, spec.offset, spec.wrap, description)
 
 
+def _fill_distance(prefix: str) -> enc.ChannelSpec:
+    return _named(
+        enc.FILL_DISTANCE,
+        f"{prefix}_fill_distance",
+        "distance to the nearest modelled sea cell; > 0 means the values were carried from "
+        "there to the coast (nearshore fill, decision 0013)",
+    )
+
+
 WIND = Product("wind", (enc.WIND_SPEED, enc.WIND_FROM, enc.GUST), _wind_inputs, _wind_outputs)
 WAVES = Product(
     "waves",
@@ -80,6 +95,7 @@ WAVES = Product(
     _dir_inputs("wave"),
     _wave_outputs,
     ocean=True,
+    series_extra=(_fill_distance("wave"),),
 )
 SWELL = Product(
     "swell",
@@ -91,6 +107,7 @@ SWELL = Product(
     _dir_inputs("swell"),
     _wave_outputs,
     ocean=True,
+    series_extra=(_fill_distance("swell"),),
 )
 CURRENT = Product(
     "current",

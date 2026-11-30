@@ -16,6 +16,7 @@ import type { TileStore } from '../tileStore';
 import type { LayerId, LayerInfo, Segment } from '../types';
 import { ParticleSystem } from './particles';
 import { ARROW_FS, ARROW_VS, FIELD_FS, FIELD_VS, VECTOR_FS, arrowGlyph } from './shaders';
+import { SEA_MASK_MIN_ZOOM, WaterMask, bindSeaMask, type WaterSource } from './waterMask';
 import {
   createBuffer,
   createProgram,
@@ -49,6 +50,8 @@ export interface Scene {
   arrows: boolean;
   particles: boolean;
   tileZoomOffset: number;
+  /** Ocean layer: cut field, particles and arrows at the basemap's coastline. */
+  seaOnly: boolean;
 }
 
 interface Draw {
@@ -109,6 +112,8 @@ export class WeatherRenderer implements CustomLayerInterface {
   private draws: Draw[] = [];
   private vectorReady = false;
   private particles: ParticleSystem | null = null;
+  private waterMask: WaterMask | null = null;
+  private seaMaskTex: WebGLTexture | null = null;
   /** True when every wanted tile of the current time is drawn at its own zoom. */
   complete = false;
   lastError: string | null = null;
@@ -118,6 +123,7 @@ export class WeatherRenderer implements CustomLayerInterface {
     private store: TileStore,
     private getScene: () => Scene,
     private onFrame: (info: { complete: boolean; tiles: number }) => void,
+    private getWaterSource: () => WaterSource | null = () => null,
   ) {
     this.id = id;
   }
@@ -132,6 +138,7 @@ export class WeatherRenderer implements CustomLayerInterface {
     this.glyphBuf = createBuffer(gl, arrowGlyph());
     this.anchorBuf = gl.createBuffer();
     this.particles = new ParticleSystem(gl);
+    this.waterMask = new WaterMask(gl, map, this.getWaterSource);
   }
 
   onRemove(_map: MapLibreMap, gl: WebGL2RenderingContext) {
@@ -141,6 +148,7 @@ export class WeatherRenderer implements CustomLayerInterface {
     if (this.rampTex) gl.deleteTexture(this.rampTex);
     deleteTarget(gl, this.vectorTarget);
     this.particles?.destroy();
+    this.waterMask?.destroy();
     this.store.destroy((t) => gl.deleteTexture(t));
     // Drop every reference: the same instance is re-added after a style reload or context restore.
     this.fieldProg = this.vectorProg = this.arrowProg = null;
@@ -149,6 +157,8 @@ export class WeatherRenderer implements CustomLayerInterface {
     this.rampKey = '';
     this.vectorTarget = null;
     this.particles = null;
+    this.waterMask = null;
+    this.seaMaskTex = null;
     this.anchorCount = 0;
     this.draws = [];
     this.map = null;
@@ -161,6 +171,7 @@ export class WeatherRenderer implements CustomLayerInterface {
     const scene = this.getScene();
     this.draws = [];
     this.vectorReady = false;
+    this.seaMaskTex = null;
     if (!scene.visible || !this.map) return;
     this.store.tick();
     this.store.uploadPending((bm) => uploadImage(gl, bm));
@@ -168,6 +179,10 @@ export class WeatherRenderer implements CustomLayerInterface {
     if (this.store.hasPendingUploads()) this.map.triggerRepaint();
     this.updateRamp(gl, scene.ramp);
     this.draws = this.collectDraws(scene);
+    if (scene.seaOnly && this.draws.length && this.map.getZoom() >= SEA_MASK_MIN_ZOOM) {
+      this.seaMaskTex =
+        this.waterMask?.draw(toFloat32(args.defaultProjectionData.mainMatrix)) ?? null;
+    }
     const needVectors = scene.arrows || scene.particles;
     if (needVectors && this.draws.length) {
       this.renderVectors(gl, args, scene);
@@ -191,7 +206,9 @@ export class WeatherRenderer implements CustomLayerInterface {
     if (!scene.visible || !this.draws.length) return;
     const matrix = toFloat32(args.defaultProjectionData.mainMatrix);
     this.renderField(gl, matrix, scene);
-    if (scene.particles && this.vectorReady && this.particles) this.particles.composite(gl);
+    if (scene.particles && this.vectorReady && this.particles) {
+      this.particles.composite(gl, this.seaMaskTex);
+    }
     if (scene.arrows && this.vectorReady) this.renderArrows(gl, matrix, scene);
   }
 
@@ -389,6 +406,7 @@ export class WeatherRenderer implements CustomLayerInterface {
     const mark = scene.theme === 'dark' ? [1, 1, 1, 0.9] : [0.08, 0.08, 0.12, 0.85];
     gl.uniform4f(prog.uniforms.u_markColor!, mark[0]!, mark[1]!, mark[2]!, mark[3]!);
     gl.uniform1f(prog.uniforms.u_pixelRatio!, this.map?.getPixelRatio() ?? 1);
+    bindSeaMask(gl, prog, this.seaMaskTex, 2);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     for (const d of this.draws) {
@@ -505,6 +523,7 @@ export class WeatherRenderer implements CustomLayerInterface {
     gl.bindTexture(gl.TEXTURE_2D, this.vectorTarget.tex);
     gl.uniform1i(prog.uniforms.u_data!, 0);
     gl.uniform2f(prog.uniforms.u_viewport!, gl.drawingBufferWidth, gl.drawingBufferHeight);
+    bindSeaMask(gl, prog, this.seaMaskTex, 2);
     const ratio = this.map?.getPixelRatio() ?? 1;
     gl.uniform1f(prog.uniforms.u_size!, 15 * ratio);
     gl.enable(gl.BLEND);

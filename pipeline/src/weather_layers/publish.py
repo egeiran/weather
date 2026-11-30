@@ -18,13 +18,14 @@ from pathlib import Path
 
 import numpy as np
 
-from . import areas
+from . import areas, coast
 from .build import SeaMask, build_run
 from .config import ALL_SOURCES, Settings
 from .grids import RegularGrid
 from .http import HttpClient
 from .log import COUNTERS, log, step
 from .manifest import build_manifest
+from .mercator import BBox
 from .series import build_series
 from .seriesgrid import SeriesWindow
 from .sources import get_source
@@ -74,6 +75,7 @@ def process_source(
                     and meta.get("area") == settings.area
                     and meta.get("model", source.model_name) == source.model_name
                     and sorted(meta.get("products", {})) == sorted(source.products)
+                    and meta.get("build_options", {}) == source.build_options()
                 )
 
             run = source.latest_complete_run(http, is_built=is_built)
@@ -88,14 +90,36 @@ def process_source(
         with step("fetch+build", source=source.name, run=run.run_id, area=settings.area):
             subset = source.fetch(http, run, area)
             mask = reference_sea_mask(storage, settings) if source.name == "ecmwf" else None
+            coast_mask = coast_reference(http, settings, area) if source.coast_fill else None
             build_run(
-                source, run, subset, settings.area, area, storage, settings.state_dir, sea_mask=mask
+                source,
+                run,
+                subset,
+                settings.area,
+                area,
+                storage,
+                settings.state_dir,
+                sea_mask=mask,
+                coast_mask=coast_mask,
             )
         status.update(status="ok", latest_run=run.run_id, _built=True)
     except Exception as exc:  # keep other sources going; the manifest keeps the old run
         log("source.error", level="error", source=source.name, error=f"{type(exc).__name__}: {exc}")
         status.update(status="error", message=f"{type(exc).__name__}: {exc}"[:300])
     return status
+
+
+def coast_reference(http: HttpClient, settings: Settings, area: BBox) -> SeaMask | None:
+    """NorKyst's 800 m coastline that nearshore-filled wave values are clipped to (decision
+    0013). Without it, tiles show only modelled cells; point series are filled regardless."""
+    if not coast.fill_km():
+        return None
+    try:
+        got = coast.reference_mask(http, settings.state_dir, area)
+    except Exception as exc:  # the wave build must not fail because of the reference mask
+        log("coast.mask_error", level="warning", error=f"{type(exc).__name__}: {exc}"[:300])
+        return None
+    return SeaMask(*got) if got else None
 
 
 def reference_sea_mask(storage: LocalStorage, settings: Settings) -> SeaMask | None:

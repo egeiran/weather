@@ -53,7 +53,7 @@ def series_id(runs: dict[str, dict], area: str, settings_key: str = "") -> str:
                 for s, m in sorted(runs.items())
             },
             "settings": settings_key,
-            "format": 1,
+            "format": 2,
         }
     )
     return hashlib.sha1(key.encode()).hexdigest()[:12]
@@ -92,7 +92,7 @@ def build_series(
         segs = stitch(pname, runs)
         if not segs:
             continue
-        for ci, ch in enumerate(PRODUCTS[pname].channels):
+        for ci, ch in enumerate(PRODUCTS[pname].series_channels):
             vi = len(variables)
             variables.append(
                 {
@@ -158,6 +158,8 @@ def build_series(
             for vi, pname, ci, segs in plans:
                 for s in segs:
                     arr, src_win, src_times = state[(s.source, pname)]
+                    if ci >= arr.shape[1]:
+                        continue  # built before this series variable existed: no data
                     ov = band_win.intersect(src_win)
                     if ov is None:
                         continue

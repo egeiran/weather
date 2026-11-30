@@ -18,6 +18,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
   },
+  "dependencies": {
+    "earcut": "^3.2.4"
+  },
   "peerDependencies": {
     "maplibre-gl": "^6.8.0",
     "react": "^19.0.0",

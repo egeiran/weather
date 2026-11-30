@@ -74,6 +74,7 @@ class Wam3(Source):
     license = "CC BY 4.0 / NLOD"
     products = ("waves", "swell")
     nominal_resolution_m = 3000.0
+    coast_fill = True
 
     def __init__(self, cache: bool = True) -> None:
         self.cache = cache

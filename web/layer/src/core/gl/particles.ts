@@ -7,6 +7,7 @@
 import type { Map as MapLibreMap } from 'maplibre-gl';
 
 import type { Theme } from './renderer';
+import { SEA_MASK_GLSL, bindSeaMask } from './waterMask';
 import {
   createBuffer,
   createProgram,
@@ -94,6 +95,7 @@ precision mediump float;
 uniform sampler2D u_tex;
 uniform float u_opacity;
 uniform float u_decay;  // subtracted per frame (in alpha units)
+${SEA_MASK_GLSL}
 in vec2 v_uv;
 out vec4 fragColor;
 void main() {
@@ -102,7 +104,7 @@ void main() {
   // subtracting a little each frame guarantees the trail fades out completely.
   float a = max(c.a - u_decay, 0.0);
   c.rgb = c.a > 0.0 ? c.rgb * (a / c.a) : vec3(0.0);
-  fragColor = vec4(c.rgb, a);
+  fragColor = vec4(c.rgb, a) * seaMaskAt(gl_FragCoord.xy);
 }`;
 
 export class ParticleSystem {
@@ -256,6 +258,7 @@ export class ParticleSystem {
     gl.uniform1i(fade.uniforms.u_tex!, 0);
     gl.uniform1f(fade.uniforms.u_opacity!, 0.96);
     gl.uniform1f(fade.uniforms.u_decay!, 1.5 / 255);
+    bindSeaMask(gl, fade, null, 3); // the mask applies when compositing, not to the trails
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
     gl.enable(gl.BLEND);
@@ -278,11 +281,12 @@ export class ParticleSystem {
     this.frame++;
   }
 
-  /** Composite the trails over the map (call inside render). */
-  composite(gl: WebGL2RenderingContext) {
+  /** Composite the trails over the map (call inside render); `mask` cuts them at the coast. */
+  composite(gl: WebGL2RenderingContext, mask: WebGLTexture | null = null) {
     if (!this.trails) return;
     const fade = this.fadeProg;
     gl.useProgram(fade.program);
+    bindSeaMask(gl, fade, mask, 3);
     this.quadAttrib(fade);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.trails[0].tex);

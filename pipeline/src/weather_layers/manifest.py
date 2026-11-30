@@ -12,7 +12,7 @@ from . import mercator
 from .sources.base import iso
 from .stitch import stitch
 
-SCHEMA_VERSION = "1.0.0"
+SCHEMA_VERSION = "1.1.0"
 
 # UI layers: which product/channel is the colour value and which channel gives direction.
 LAYERS = {

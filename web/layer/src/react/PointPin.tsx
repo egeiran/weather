@@ -6,7 +6,7 @@ import { formatValue } from '../core/units';
 import type { PointForecast, WeatherState } from '../core/WeatherLayers';
 import { useWeatherI18n } from './i18n';
 import { DirectionArrow } from './icons';
-import { valueAt } from './PointPanel';
+import { FILL_VARIABLE, NEARSHORE_MIN_KM, valueAt } from './PointPanel';
 
 /** Series variables shown in the pin per layer, and whether its direction is "from". */
 const PIN: Record<LayerId, { value: string; dir: string; from: boolean }> = {
@@ -42,6 +42,11 @@ export function PointPin(props: {
   const f = props.forecast;
   const value = f ? valueAt(f.times, f.values[spec.value], props.time) : null;
   const dir = f ? valueAt(f.times, f.values[spec.dir], props.time) : null;
+  const fillVar = FILL_VARIABLE[layer];
+  const fill = f && fillVar ? valueAt(f.times, f.values[fillVar], props.time) : null;
+  const nearshore = value !== null && fill !== null && fill >= NEARSHORE_MIN_KM;
+  const fmtKm = new Intl.NumberFormat(intl, { maximumFractionDigits: 1 });
+  const shown = value === null ? '–' : formatValue(value, unit, intl);
   const motion = dir === null ? null : (dir + (spec.from ? 180 : 0) - (props.bearing ?? 0)) % 360;
   // Coalesce drag events to one update per animation frame.
   const frame = useRef<number | null>(null);
@@ -77,7 +82,11 @@ export function PointPin(props: {
             onClick={props.onOpen}
             aria-label={t('pin.open')}
           >
-            <strong>{value === null ? '–' : formatValue(value, unit, intl)}</strong>
+            <strong
+              title={nearshore ? t('point.nearshoreShort', { km: fmtKm.format(fill!) }) : undefined}
+            >
+              {nearshore ? t('point.approx', { value: shown }) : shown}
+            </strong>
             {motion !== null && value !== null && <DirectionArrow bearing={motion} />}
           </button>
           <button

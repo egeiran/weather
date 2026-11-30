@@ -1,4 +1,5 @@
 /** GLSL ES 3.00 shaders. Value tiles: 258x258 RGBA8 (1-px border), NEAREST, codes 0..254, 255 = no data. */
+import { SEA_MASK_GLSL } from './waterMask';
 
 const TILE_SAMPLING = /* glsl */ `
 uniform highp sampler2D u_tile;
@@ -29,6 +30,7 @@ void main() {
 export const FIELD_FS = /* glsl */ `#version 300 es
 precision highp float;
 ${TILE_SAMPLING}
+${SEA_MASK_GLSL}
 uniform sampler2D u_ramp;
 uniform int u_valueChannel;
 uniform vec2 u_decode;      // scale, offset
@@ -86,7 +88,7 @@ void main() {
     col.rgb = mix(col.rgb, mark, line * u_markColor.a);
     col.a = max(col.a, line * u_markColor.a);
   }
-  fragColor = vec4(col.rgb * col.a, col.a);
+  fragColor = vec4(col.rgb * col.a, col.a) * seaMaskAt(gl_FragCoord.xy);
 }`;
 
 /**
@@ -144,6 +146,7 @@ uniform sampler2D u_data;
 uniform vec2 u_viewport;   // drawing buffer size (px)
 uniform float u_size;      // max glyph length (px)
 uniform float u_grow;      // halo growth (px)
+${SEA_MASK_GLSL}
 out float v_alpha;
 
 vec2 toScreen(vec2 merc) {
@@ -155,7 +158,9 @@ void main() {
   vec4 c = u_matrix * vec4(a_anchor, 0.0, 1.0);
   vec2 ndc = c.xy / c.w;
   vec4 d = texture(u_data, ndc * 0.5 + 0.5);
-  if (d.a < 0.5 || c.w <= 0.0 || abs(ndc.x) > 1.05 || abs(ndc.y) > 1.05) {
+  // Ocean layers: no arrows on land (anchor outside the basemap's sea).
+  bool land = seaMaskAt((ndc * 0.5 + 0.5) * u_seaMaskSize) < 0.5;
+  if (d.a < 0.5 || land || c.w <= 0.0 || abs(ndc.x) > 1.05 || abs(ndc.y) > 1.05) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     v_alpha = 0.0;
     return;

@@ -114,6 +114,14 @@ export function WeatherOverlayForFleet({ time, layer, visible }: { time: Date; l
 - **Coastline:** a thin coastline is drawn above the weather field from the basemap's vector
   `water` layer (OpenMapTiles schema). Pass `coastline={{ source, sourceLayer }}` for another
   basemap or `coastline={false}` to turn it off.
+- **Sea clip:** ocean layers (waves, swell, current) are cut at the same basemap coastline
+  (`clipToSea`, default true; decision 0013): their data reaches a little over the models' coarse
+  land masks so it gets all the way into harbour approaches, and the clip keeps it off land. It
+  needs a vector `water` layer with `class: 'ocean'` (OpenMapTiles), the same source as the
+  coastline option. Without one, filled wave values may show up to ~1 km over land.
+- **Nearshore values:** point-series variables `wave_fill_distance`/`swell_fill_distance` (km)
+  tell when a wave value was taken from the model's nearest sea point; `PointPin`/`PointPanel`
+  mark such values with "≈" and the distance. Hosts with their own UI should do the same.
 - **MapLibre worker when bundling:** MapLibre 6 locates its worker next to its own module, which
   breaks once a bundler moves it; point it at the emitted file once at start-up, e.g. with Vite
   `setWorkerUrl(new URL('maplibre-gl/dist/maplibre-gl-worker.mjs', import.meta.url).href)` or

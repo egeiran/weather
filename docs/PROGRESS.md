@@ -64,6 +64,18 @@ Regression tests were added for 2, 3, 4, 6, 9, 11 and 13.
   and swell after WW3 — swell now reaches ~day 9; ECMWF waves only as fallback. ≈ 3.5 GB/day.
 - A source configuration change (model/products) rebuilds and republishes the same run id.
 
+## Fourth round (2026-11-30)
+
+- Nearshore waves (decision 0013): wave and swell values reach the coastline in the whole
+  timeline. The pipeline carries each wave grid (WW3, the 800 m overlays, WAM3) up to 5 km over
+  its land mask and keeps it in tiles only where NorKyst's 800 m coastline says sea; the client
+  cuts ocean layers at the basemap's own coastline (`clipToSea`, offscreen mask from the basemap's
+  `water` polygons). Point series flag carried values (`wave_fill_distance`,
+  `swell_fill_distance`); pin and panel show "≈" and the distance. Schema 1.1.0.
+- Checked: the tiling lost only ~2 % of the 800 m model's sea cells; the coastal gap was the
+  models' own land masks. MET's THREDDS has no finer open wave product.
+- `scripts/perf.mjs` opens the point panel through the pin's bubble (a map click only places the pin).
+
 ## Next steps
 
 - Norway locally: `make pipeline-norway` then `make dev-norway` (port 5175, own data dirs).
@@ -78,6 +90,9 @@ Regression tests were added for 2, 3, 4, 6, 9, 11 and 13.
 ## Known gaps
 
 - Waves/swell end at +234 h from the 18Z MyWaveWAM run (≈ 12 h before wind); currents end at +120 h.
-- Fjord waves (800 m grids) only for the first ~66 h; afterwards MyWaveWAM 3 km resolves wider fjords only.
+- Fjord waves (800 m grids) only for the first ~66 h; afterwards MyWaveWAM 3 km resolves wider
+  fjords only, and the nearshore fill reaches 5 km beyond its sea (inner fjords stay empty).
+- Nearshore wave values are the models' nearest sea values (marked "≈"), not a harbour-scale
+  forecast; sheltered sounds tend to get values that are too high.
 - Point series use a ~2.8 km lattice: values can differ from the colour field in strong gradients.
 - Globe projection not supported by the custom layer (mercator only).

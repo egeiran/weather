@@ -5,6 +5,16 @@ import type { PointForecast, WeatherState } from '../core/WeatherLayers';
 import { SeriesChart } from './Chart';
 import { useWeatherI18n } from './i18n';
 
+/** Series variable telling how far (km) a nearshore value was carried from the model's sea. */
+export const FILL_VARIABLE: Partial<Record<LayerId, string>> = {
+  wave_height: 'wave_fill_distance',
+  wave_period: 'wave_fill_distance',
+  swell: 'swell_fill_distance',
+};
+
+/** Values carried less than this far count as modelled (bilinear blending at the coast). */
+export const NEARSHORE_MIN_KM = 0.3;
+
 const LAYER_VARIABLE: Record<LayerId, string> = {
   wind: 'wind_speed',
   gust: 'wind_gust',
@@ -63,6 +73,20 @@ export function PointPanel(props: {
   const lineColor = cssColor(rampColor(ramp, ramp.min + (ramp.max - ramp.min) * 0.75).color);
   const unit = props.state?.manifest?.layers[layer]?.unit ?? '';
   const allNull = f ? Object.values(f.values).every((arr) => arr.every((v) => v === null)) : false;
+  const waveFill = at('wave_fill_distance');
+  const swellFill = at('swell_fill_distance');
+  const nearshore = (km: number | null) => km !== null && km >= NEARSHORE_MIN_KM;
+  const approx = (text: string, km: number | null) =>
+    nearshore(km) && text !== '–' ? t('point.approx', { value: text }) : text;
+  // Distance for the note: the shown layer's own if its value is marked, else the largest mark.
+  const marked = [
+    at('wave_height') !== null && nearshore(waveFill) ? waveFill! : 0,
+    at('swell_height') !== null && nearshore(swellFill) ? swellFill! : 0,
+  ];
+  const layerFill = FILL_VARIABLE[layer] ? at(FILL_VARIABLE[layer]) : null;
+  const fillKm = Math.max(...marked) > 0 && nearshore(layerFill) ? layerFill! : Math.max(...marked);
+  // Wave limits read from carried values are marked as well.
+  const waveCarried = (f?.values['wave_fill_distance'] ?? []).some((v) => nearshore(v));
 
   const rows: { label: string; value: string; detail?: string }[] = f
     ? [
@@ -79,7 +103,7 @@ export function PointPanel(props: {
         { label: t('point.gust'), value: formatValue(at('wind_gust'), 'm/s', intl) },
         {
           label: t('point.waves'),
-          value: formatValue(at('wave_height'), 'm', intl),
+          value: approx(formatValue(at('wave_height'), 'm', intl), waveFill),
           detail:
             at('wave_height') !== null
               ? `${t('point.from', { dir: compass(at('wave_from_direction'), points) })}, ${t('point.period', { value: formatValue(at('wave_period'), 's', intl) })}`
@@ -87,7 +111,7 @@ export function PointPanel(props: {
         },
         {
           label: t('point.swell'),
-          value: formatValue(at('swell_height'), 'm', intl),
+          value: approx(formatValue(at('swell_height'), 'm', intl), swellFill),
           detail:
             at('swell_height') !== null
               ? `${t('point.from', { dir: compass(at('swell_from_direction'), points) })}, ${t('point.period', { value: formatValue(at('swell_period'), 's', intl) })}`
@@ -144,6 +168,11 @@ export function PointPanel(props: {
               ))}
             </dl>
           )}
+          {fillKm > 0 && (
+            <p className="wl-muted wl-small wl-nearshore">
+              {t('point.nearshore', { km: fmtNum(fillKm, 1) })}
+            </p>
+          )}
           <h3 className="wl-chart-title">{t('point.chart', { layer: t(`layer.${layer}`) })}</h3>
           <SeriesChart
             times={f.times}
@@ -175,6 +204,8 @@ export function PointPanel(props: {
                   value,
                   end: formatShortTime(e.dataEnd, intl, timeZone),
                 });
+              if (e.layer === 'wave_height' && waveCarried)
+                text = t('point.approx', { value: text });
               return (
                 <li key={e.layer} className={e.first ? 'wl-exceed-hit' : 'wl-exceed-ok'}>
                   {text}

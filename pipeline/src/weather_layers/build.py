@@ -22,8 +22,8 @@ from pathlib import Path
 
 import numpy as np
 
+from . import coast, mercator
 from . import encoding as enc
-from . import mercator
 from .availability import encode_bits
 from .grids import RegularGrid, Sampler, coarsen_field, zoom_coarsen_factor
 from .log import COUNTERS, log, step
@@ -55,6 +55,7 @@ class TileJob:
     sampler: Sampler
     overlays: list[Aux] = field(default_factory=list)
     mask: Aux | None = None
+    coast: Aux | None = None
 
 
 @dataclass
@@ -143,6 +144,7 @@ def plan_tiles(
     overlays: list | None = None,
     sea_mask: SeaMask | None = None,
     detail_zooms: range = range(0),
+    coast_mask: SeaMask | None = None,
 ) -> list[TileJob]:
     """Tile jobs with precomputed samplers. `detail_zooms` (above the base max zoom) only get
     tiles where an overlay grid exists; elsewhere the client over-zooms the base tiles."""
@@ -179,6 +181,8 @@ def plan_tiles(
                         job.overlays.append(aux)
             if sea_mask is not None:
                 job.mask = _aux(sea_mask.grid, z, lat_mid, lon2, lat2, 0)
+            if coast_mask is not None:
+                job.coast = _aux(coast_mask.grid, z, lat_mid, lon2, lat2, 0)
             jobs.append(job)
     return jobs
 
@@ -222,6 +226,26 @@ def apply_sea_mask(sampled: dict, aux: Aux | None, mask_by_k: dict) -> None:
         sampled[n] = np.where(valid, sampled[n], np.nan)
 
 
+def apply_coast_mask(sampled: dict, aux: Aux | None, mask_by_k: dict) -> None:
+    """Drop pixels that are mostly nearshore fill where the reference coastline says land (all
+    of them when there is no reference), so the fill never paints over land. Pixels that are at
+    least half modelled are kept: they were valid before the fill too."""
+    sampled.pop(coast.FILL_KEY, None)
+    modelled = sampled.pop(coast.MODELLED_KEY, None)
+    if modelled is None:
+        return
+    with np.errstate(invalid="ignore"):
+        filled = ~(modelled >= 0.5)  # NaN (no data) counts as filled
+    if aux is not None:
+        with np.errstate(invalid="ignore"):
+            ref = aux.sampler.sample(mask_by_k[aux.k], min_weight=0.5) >= 0.5
+    else:
+        ref = np.zeros(modelled.shape, dtype=bool)
+    drop = filled & ~ref
+    for n in sampled:
+        sampled[n] = np.where(drop, np.nan, sampled[n])
+
+
 def encode_tile(product: Product, sampled: dict[str, np.ndarray]) -> np.ndarray:
     outs = product.outputs(sampled)
     return np.stack(
@@ -239,6 +263,7 @@ def build_run(
     state_dir: Path,
     workers: int | None = None,
     sea_mask: SeaMask | None = None,
+    coast_mask: SeaMask | None = None,
 ) -> dict:
     final = f"runs/{source.name}/{run.run_id}"
     staging = storage.staging_prefix(final)
@@ -256,8 +281,23 @@ def build_run(
     overlays = list(subset.overlays)
     detail = range(zooms.stop, (subset.detail_max_zoom or 0) + 1) if overlays else range(0)
     all_zooms = range(zooms.start, max(zooms.stop, detail.stop))
+    # Nearshore fill (decision 0013): wave grids carry their values over their own land mask.
+    fill_on = bool(source.build_options().get("coast_fill_km"))
+    max_km = coast.fill_km()
+    base_fill = coast.CoastFill(grid.resolution_m / 1000.0, max_km) if fill_on else None
+    ov_fills = [coast.CoastFill(o.grid.resolution_m / 1000.0, max_km) for o in overlays]
     with step("plan", source=source.name, run=run.run_id) as info:
-        jobs = plan_tiles(grid, domain, zooms, lat_mid, area, overlays, sea_mask, detail)
+        jobs = plan_tiles(
+            grid,
+            domain,
+            zooms,
+            lat_mid,
+            area,
+            overlays,
+            sea_mask,
+            detail,
+            coast_mask=coast_mask if fill_on else None,
+        )
         info["tiles_per_step_per_product"] = len(jobs)
         info["zooms"] = [all_zooms.start, all_zooms.stop - 1]
         info["coarsen"] = sorted({(j.z, j.k) for j in jobs})
@@ -281,6 +321,12 @@ def build_run(
     series_mask = Aux(0, 1, Sampler.build(sea_mask.grid, slon, slat)) if sea_mask else None
     if series_mask is not None:
         mask_by_k.setdefault(1, sea_mask.sea)
+    coast_by_k = {}
+    if fill_on and coast_mask is not None:
+        coast_by_k = {
+            k: coarsen_field(coast_mask.sea, k, min_valid_fraction=0.0)
+            for k in sorted({j.coast.k for j in jobs if j.coast})
+        }
     sea_seen: np.ndarray | None = None
     ntimes = len(subset.times)
     series_arrays = {
@@ -288,7 +334,7 @@ def build_run(
             state_stage / f"{p}.npy",
             mode="w+",
             dtype=np.uint8,
-            shape=(ntimes, 3, window.ny, window.nx),
+            shape=(ntimes, len(PRODUCTS[p].series_channels), window.ny, window.nx),
         )
         for p in source.products
     }
@@ -300,6 +346,7 @@ def build_run(
         sampled = {n: job.sampler.sample(a) for n, a in inputs_by_k[job.k].items()}
         composite(sampled, job.overlays, ov_in, 0.5)
         apply_sea_mask(sampled, job.mask, mask_by_k)
+        apply_coast_mask(sampled, job.coast, coast_by_k)
         rgb = encode_tile(product, sampled)
         if (rgb == enc.NODATA).all():
             return None
@@ -317,6 +364,9 @@ def build_run(
                 if product.ocean and sea_seen is None:
                     # Static land/sea mask of this ocean model, kept for other sources.
                     sea_seen = np.all([np.isfinite(a) for a in inputs.values()], axis=0)
+                filling = base_fill is not None and pname in coast.PRODUCTS
+                if filling:
+                    inputs = base_fill.apply(inputs, coast.land_of(fields))
                 if product.ocean and sea_mask is not None:
                     # Coarse model (ECMWF): keep only its connected open sea (no stray fjord
                     # cells), extrapolate one ring of cells over its blocky land mask, then
@@ -337,6 +387,8 @@ def build_run(
                     if of is None:
                         continue
                     oin = product.inputs(of)
+                    if filling:
+                        oin = ov_fills[oi].apply(oin, coast.land_of(of))
                     ov_in[oi] = {
                         k: {n: coarsen_field(a, k) for n, a in oin.items()}
                         for k in set(overlay_ks[oi]) | {1}
@@ -360,7 +412,18 @@ def build_run(
                 sampled = {n: series_sampler.sample(a, min_weight=min_w) for n, a in inputs.items()}
                 composite(sampled, series_ov, ov_in, min_w)
                 apply_sea_mask(sampled, series_mask, mask_by_k)
+                # Series are not clipped to the reference coastline (a click on a quay gets the
+                # nearest sea value); the fill distance goes along as an extra variable.
+                fill = sampled.pop(coast.FILL_KEY, None)
+                sampled.pop(coast.MODELLED_KEY, None)
                 codes = encode_tile(product, sampled)  # (ny, nx, 3)
+                extra = [
+                    enc.encode(fill, spec)
+                    if fill is not None
+                    else np.full(codes.shape[:2], enc.NODATA, dtype=np.uint8)
+                    for spec in product.series_extra
+                ]
+                codes = np.concatenate([codes, *(e[..., None] for e in extra)], axis=-1)
                 series_arrays[pname][t_index] = np.moveaxis(codes, -1, 0)
             if t_index % 12 == 0:
                 log(
@@ -403,6 +466,7 @@ def build_run(
         "area": area_name,
         "area_bounds": area.as_list(),
         **source.describe(),
+        "build_options": source.build_options(),
         "times": [iso(t) for t in subset.times],
         "time_format": "%Y%m%dT%H%MZ",
         "products": products_meta,

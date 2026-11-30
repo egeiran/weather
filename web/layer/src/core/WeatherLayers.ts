@@ -28,6 +28,14 @@ import {
 import { TileStore } from './tileStore';
 import type { AttributionInfo, FetchFn, LayerId, Manifest, SourceInfo } from './types';
 
+/** Ocean layers: cut at the basemap's coastline (`clipToSea`). */
+const SEA_LAYERS: ReadonlySet<LayerId> = new Set([
+  'wave_height',
+  'wave_period',
+  'swell',
+  'current',
+]);
+
 export type ParticlesSetting = boolean | 'auto';
 export type ArrowsSetting = boolean | 'auto';
 
@@ -67,6 +75,12 @@ export interface WeatherLayersOptions {
    * OpenFreeMap); pass `{ source, sourceLayer }` for other basemaps, or `false` to turn off.
    */
   coastline?: boolean | { source: string; sourceLayer: string };
+  /**
+   * Cut ocean layers (waves, swell, current) at the basemap's coastline, using the same water
+   * source as `coastline` (default true). Their data reaches a little over the models' coarse
+   * land masks so that it gets all the way to the coast; this keeps it off land.
+   */
+  clipToSea?: boolean;
 }
 
 export type WeatherStatus = 'loading' | 'ready' | 'no-data' | 'error' | 'hidden';
@@ -181,6 +195,7 @@ export class WeatherLayers {
       tileZoomOffset: options.tileZoomOffset ?? 0,
       id: options.id ?? 'weather-layers',
       coastline: options.coastline ?? true,
+      clipToSea: options.clipToSea ?? true,
     };
     this.fetchFn = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
     this.time = options.time ?? new Date();
@@ -210,6 +225,7 @@ export class WeatherLayers {
         }
         if (info.complete && this.currentResolved()) this.lastDrawn = this.currentResolved();
       },
+      () => this.waterSource(),
     );
     const attach = () => {
       if (!this.map || !this.renderer) return;
@@ -263,8 +279,12 @@ export class WeatherLayers {
 
   /** Where the coastline comes from: an explicit source or the basemap's `water` fill layer. */
   private coastlineSource(): { source: string; sourceLayer: string } | null {
+    return this.opts.coastline === false ? null : this.waterSource();
+  }
+
+  /** The basemap's sea polygons: the explicit `coastline` source or its vector `water` layer. */
+  private waterSource(): { source: string; sourceLayer: string } | null {
     const c = this.opts.coastline;
-    if (c === false) return null;
     if (typeof c === 'object') return c;
     const layers = this.map?.getStyle()?.layers ?? [];
     for (const l of layers) {
@@ -569,6 +589,7 @@ export class WeatherLayers {
       arrows: this.arrowsEnabled(this.particlesState().enabled),
       particles: this.particlesState().enabled,
       tileZoomOffset: this.opts.tileZoomOffset,
+      seaOnly: this.opts.clipToSea && SEA_LAYERS.has(this.opts.layer),
     };
   }
 

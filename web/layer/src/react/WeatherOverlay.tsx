@@ -29,6 +29,10 @@ export interface WeatherOverlayProps {
   opacity?: number;
   beforeId?: string;
   manifestRefreshMs?: number;
+  /** Read once when the overlay mounts (see WeatherLayersOptions). */
+  coastline?: boolean | { source: string; sourceLayer: string };
+  /** Read once when the overlay mounts (see WeatherLayersOptions). */
+  clipToSea?: boolean;
   onState?: (state: WeatherState) => void;
   onReady?: (controller: WeatherLayers | null) => void;
 }
@@ -56,6 +60,8 @@ export function WeatherOverlay(props: WeatherOverlayProps) {
     opacity: props.opacity,
     beforeId: props.beforeId,
     manifestRefreshMs: props.manifestRefreshMs,
+    coastline: props.coastline,
+    clipToSea: props.clipToSea,
   });
   const { onReady, onState } = props;
   useEffect(() => onReady?.(controller), [controller, onReady]);

@@ -120,3 +120,7 @@ CURRENT_TO = ChannelSpec(
 SEA_TEMP = ChannelSpec(
     "sea_temperature", "degC", 0.15, offset=-3.0, description="sea surface temperature"
 )  # err 0.075
+# Point series only: how far a nearshore value was carried from the nearest modelled sea cell.
+FILL_DISTANCE = ChannelSpec(
+    "fill_distance", "km", 0.1, description="distance to the nearest modelled sea cell"
+)  # err 0.05 km

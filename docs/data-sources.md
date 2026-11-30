@@ -80,6 +80,12 @@ It reaches into fjords and sounds WW3 4 km cannot resolve; it covers about a qua
 range for us. ECMWF's 0.25° wave field is extrapolated over its own blocky land mask and clipped to
 WW3's coastline, so the wave layer keeps the same coastline through the whole timeline.
 
+**Nearshore fill (decision 0013).** All three wave models stop short of the real coast (800 m:
+~1 km; 3 km and WW3 4 km: 3–4 km), and MET's THREDDS "Waves" catalogue has nothing finer
+(checked 2026-11-30: WW3 4 km, MyWaveWAM 3 km, MyWaveWAM 800 m). The pipeline therefore carries
+each wave grid's values over its land mask up to 5 km and keeps them in tiles only where NorKyst's
+800 m coastline says sea (see below); point series flag such values with their distance.
+
 ## NorKyst v3 800 m (current, sea temperature)
 
 The NorKyst800 **v2** aggregate (`sea/norkyst800m/1h/aggregate_be`) is listed as discontinued
@@ -95,6 +101,9 @@ The NorKyst800 **v2** aggregate (`sea/norkyst800m/1h/aggregate_be`) is listed as
 - **Variables** (`Int16 [time][depth=15][Y=1148][X=2747]`, ×0.001, `_FillValue -32767` = land):
   `u_eastward`, `v_northward` (**true east/north**, "going to"; v3 has no grid-relative u/v),
   `temperature` (offset +10 °C), `zeta`. Depth index 0 = 0 m. DAP sends Int16 as 4 bytes.
+- **Static coastline for the wave fill:** `zeta` at one step a week back (`_FillValue` = land),
+  fetched once per area by index in row strips and kept in `<state>/coast/` (Norway ≈ 1.4 M cells,
+  ≈ 5.6 MB once). A week back because the newest steps of the aggregate may still be unwritten.
 - **Grid:** `projection_stere`: polar stereographic on **WGS84** (`+proj=stere +lat_0=90 +lat_ts=60
   +lon_0=70 +x_0=3369600 +y_0=1844800 +a=6378137 +b=6356752.3142`), X 0…2196800, Y 0…917600, exactly 800 m.
 - **Domain:** the whole Norwegian coast from the Skagerrak to Kola; not inland Sweden/Finland and not the
@@ -155,6 +164,8 @@ The NorKyst800 **v2** aggregate (`sea/norkyst800m/1h/aggregate_be`) is listed as
 - **Currents after +120 h:** no free model beyond NorKyst v3 in this pipeline.
 - **Gust windows differ:** MEPS hourly gust vs ECMWF 1/3/6 h maxima — later ECMWF gusts are maxima over longer windows.
 - **Fjords after +66 h:** the 800 m wave grids end at +66 h; MyWaveWAM 3 km resolves wider fjords only.
+  The nearshore fill reaches 5 km beyond its sea, so inner fjords stay empty after +66 h.
+- **Nearshore values are the nearest model values** (decision 0013), not a harbour-scale forecast.
 
 ## Licences and credit
 
