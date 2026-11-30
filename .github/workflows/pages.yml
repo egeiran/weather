@@ -1,13 +1,16 @@
 # Public demo on GitHub Pages: runs the pipeline for Norway, builds the demo and publishes both as
 # static files. The pipeline's output and state are kept in the Actions cache between runs, so a
-# run only fetches model runs it has not seen yet (a run with nothing new is a cheap no-op).
+# run only fetches model runs it has not seen yet. A scheduled run with nothing new is a cheap
+# no-op: no cache save, no build, no redeploy.
 name: Demo on GitHub Pages
 
 on:
   schedule:
-    # Just after new runs appear: MEPS (+2.5 h), WW3 00/12Z (+3.5 h), NorKyst 00Z (~06:40),
-    # MyWaveWAM 3 km 18Z (~00:30), ECMWF 0.1° 00/12Z (~09:34 / 21:34 UTC).
-    - cron: '10 4,10,16,22 * * *'
+    # Hourly, away from the top of the hour. GitHub delays scheduled runs under load and drops
+    # some (6 of 11 runs at 04/10/16/22:10 UTC were dropped, 27-30 Nov 2026); with hourly checks
+    # a dropped run only costs an hour, and new model runs (MEPS every 3 h, WW3 00/12Z, NorKyst
+    # ~06:40, MyWaveWAM 3 km ~00:30, ECMWF ~09:34/21:34 UTC) are published within about an hour.
+    - cron: '23 * * * *'
   workflow_dispatch:
   push:
     branches: [main]
@@ -31,6 +34,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    outputs:
+      changed: ${{ steps.changed.outputs.changed }}
     env:
       WEATHER_LAYERS_AREA: norway
       WEATHER_LAYERS_OUTPUT_DIR: data/out
@@ -55,25 +60,46 @@ jobs:
           key: weather-data-${{ github.run_id }}
           restore-keys: weather-data-
 
+      - name: Remember the published manifest
+        id: before
+        run: echo "sha=$(sha256sum data/out/manifest.json 2>/dev/null | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
       - name: Install pipeline
         run: uv sync --project pipeline
 
       - name: Run pipeline (only new model runs are fetched)
         run: uv run --project pipeline weather-layers run
 
+      # The manifest is rewritten only when a new model run (or a source's health) changed.
+      - name: Anything new to publish?
+        id: changed
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ steps.before.outputs.sha }}
+        run: |
+          now=$(sha256sum data/out/manifest.json 2>/dev/null | cut -d' ' -f1)
+          if [ "$EVENT" != "schedule" ] || [ -z "$now" ] || [ "$now" != "$BEFORE" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "No new model runs: nothing to publish."
+          fi
+
       - name: Save pipeline output and state
-        if: always()
+        if: always() && steps.changed.outputs.changed != 'false'
         uses: actions/cache/save@v6
         with:
           path: data
           key: weather-data-${{ github.run_id }}
 
       - name: Validate manifest
+        if: steps.changed.outputs.changed == 'true'
         run: |
           uv run --project pipeline weather-layers validate
           uv run --project pipeline weather-layers status
 
       - name: Build demo
+        if: steps.changed.outputs.changed == 'true'
         run: |
           npm ci
           npm run build -w web/demo
@@ -81,17 +107,20 @@ jobs:
           VITE_BASE: /${{ github.event.repository.name }}/
 
       - name: Add weather data to the site
+        if: steps.changed.outputs.changed == 'true'
         run: |
           cp -R data/out web/demo/dist/weather-data
           du -sh web/demo/dist
           find web/demo/dist -type f | wc -l
 
       - uses: actions/upload-pages-artifact@v5
+        if: steps.changed.outputs.changed == 'true'
         with:
           path: web/demo/dist
 
   deploy:
     needs: build
+    if: needs.build.outputs.changed == 'true'
     runs-on: ubuntu-latest
     environment:
       name: github-pages

@@ -58,7 +58,8 @@ Regression tests were added for 2, 3, 4, 6, 9, 11 and 13.
 
 ## Third round (2026-11-27)
 
-- Public demo on GitHub Pages (https://egeiran.github.io/weather/), updated four times a day.
+- Public demo on GitHub Pages (https://egeiran.github.io/weather/), checked hourly (was four
+  times a day; GitHub dropped about half of those scheduled runs).
 - Issues #1–#4: water level/tide, smooth time interpolation, uncertainty, more layers.
 - Finer days 3–10 (decision 0012): ECMWF 0.1° for wind/gusts, MyWaveWAM 3 km (`wam3`) for waves
   and swell after WW3 — swell now reaches ~day 9; ECMWF waves only as fallback. ≈ 3.5 GB/day.

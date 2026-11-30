@@ -41,15 +41,19 @@ run logs `pipeline.locked` and exits 0).
 
 ## Public demo on GitHub Pages
 
-`.github/workflows/pages.yml` runs the pipeline for the `norway` area four times a day (04:10,
-10:10, 16:10, 22:10 UTC, just after new runs appear), on pushes to `main` that touch code, and on
-demand ("Run workflow"). It builds the demo with `VITE_BASE=/<repo>/`, copies the pipeline output
+`.github/workflows/pages.yml` runs the pipeline for the `norway` area every hour (at :23 UTC), on
+pushes to `main` that touch code, and on demand ("Run workflow"). GitHub delays scheduled runs
+under load and drops some (with four runs a day at :10, 6 of 11 were dropped in Nov 2026), so the
+schedule is hourly and off the top of the hour: a dropped run costs an hour. A scheduled run
+whose manifest did not change (no new model run) stops after the pipeline: no cache save, no
+build, no redeploy. Otherwise it builds the demo with `VITE_BASE=/<repo>/`, copies the pipeline output
 to `weather-data/` next to it and publishes everything to https://egeiran.github.io/weather/.
 
 - The pipeline's `data/` (output + state) is kept in the Actions cache between runs, so each run
   only fetches model runs it has not seen (a run with nothing new is ~5 s of pipeline work).
   If the cache is evicted, the next run simply fetches everything again (~2 GB).
-- Retention 1 keeps the site at roughly 250–300 MB and ~20k files (GitHub Pages limit: 1 GB).
+- Retention 1 keeps the site at roughly 400–550 MB (the newest run per source plus the runs the
+  previous manifest still references; GitHub Pages limit: 1 GB).
 - The site is public and unauthenticated (open MET/ECMWF data, no secrets). The demo still sends
   its demo bearer token, which static hosting ignores.
 - Turned on with `gh api -X POST repos/egeiran/weather/pages -f build_type=workflow`
